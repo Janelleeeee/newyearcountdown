@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>New Year Countdown</title>
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; }
+
+    body{
+      font-family: Arial, sans-serif;
+      background: linear-gradient(135deg, #0a0a1a 0%, #1a1a3a 100%);
+      color: white;
+      overflow: hidden;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    #fireworksCanvas{
+      position: fixed; top:0; left:0;
+      width:100%; height:100%;
+      z-index:1;
+    }
+
+    #content{
+      position: relative;
+      z-index:2;
+      display:flex;
+      flex-direction:column;
+      align-items:center;
+      justify-content:center;
+      height:100vh;
+      pointer-events:none;
+    }
+
+    #countdown{
+      font-size:120px;
+      font-weight:bold;
+      letter-spacing:10px;
+      text-shadow:0 0 20px rgba(255,255,255,.5);
+      font-variant-numeric:tabular-nums;
+    }
+
+    #matrixCanvas{
+      position: fixed; top:0; left:0;
+      width:100%; height:100%;
+      z-index:3;
+      pointer-events:none;
+    }
+
+    .hidden{ display:none; }
+
+    #startOverlay{
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.86);
+      color: white;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      z-index: 9999;
+      user-select: none;
+      text-align: center;
+      padding: 24px;
+    }
+    #startOverlay .title{
+      font-size: 34px;
+      font-weight: 900;
+      letter-spacing: 1px;
+    }
+    #startOverlay .hint{
+      font-size: 14px;
+      opacity: 0.85;
+      max-width: 620px;
+      line-height: 1.5;
+    }
+    #startOverlay .row{
+      display:flex;
+      gap:12px;
+      margin-top: 10px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    #startOverlay button{
+      padding: 12px 16px;
+      border: 1px solid rgba(255,255,255,0.25);
+      border-radius: 12px;
+      background: rgba(255,255,255,0.08);
+      color: white;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    #startOverlay .status{
+      font-size: 12px;
+      opacity: 0.75;
+      margin-top: 6px;
+    }
+  </style>
+</head>
+
+<body>
+
+<div id="startOverlay">
+  <div class="title">Click to start 🎆</div>
+  <div class="hint">
+    Put these files in the <b>same folder</b> as the HTML:<br/>
+    <b>background-music-456267.mp3</b> (countdown BGM, loops)<br/>
+    <b>fireworks-09-419028.mp3</b> (firework explosion SFX)
+  </div>
+  <div class="row">
+    <button id="testBgmBtn" type="button">Test BGM 🎵</button>
+    <button id="testPopBtn" type="button">Test Pop 🔊</button>
+    <button id="startBtn" type="button">Start Countdown ▶</button>
+  </div>
+  <div class="status" id="audioStatus">Audio: waiting for click to unlock</div>
+</div>
+
+<canvas id="fireworksCanvas"></canvas>
+<canvas id="matrixCanvas"></canvas>
+
+<div id="content">
+  <div id="countdown"></div>
+</div>
+
+<script>
+/* =========================
+   SETTINGS
+========================= */
+const TEST = true; // true = 10s countdown, false = real New Year
+
+// Put MP3s next to this HTML file
+const POP_SOUND_PATH = "./fireworks-09-419028.mp3";
+const BGM_PATH       = "./background-music-456267.mp3";
+
+// BGM behavior
+const BGM_VOLUME = 0.35;       // base volume during countdown
+const BGM_FADE_MS = 1500;      // fade out when New Year hits (set 0 to disable)
+
+/* =========================
+   DOM + CANVAS
+========================= */
+const countdownEl = document.getElementById('countdown');
+const fireworksCanvas = document.getElementById('fireworksCanvas');
+const fireworksCtx = fireworksCanvas.getContext('2d');
+const matrixCanvas = document.getElementById('matrixCanvas');
+const matrixCtx = matrixCanvas.getContext('2d');
+
+const overlay = document.getElementById("startOverlay");
+const startBtn = document.getElementById("startBtn");
+const testBgmBtn = document.getElementById("testBgmBtn");
+const testPopBtn = document.getElementById("testPopBtn");
+const audioStatus = document.getElementById("audioStatus");
+
+let countdownComplete = false;
+let targetTime;
+let started = false;
+
+/* =========================
+   AUDIO
+========================= */
+let audioUnlocked = false;
+
+// pop sound base
+const basePop = new Audio(POP_SOUND_PATH);
+basePop.preload = "auto";
+basePop.volume = 0.4;
+
+// bgm
+const bgm = new Audio(BGM_PATH);
+bgm.preload = "auto";
+bgm.loop = true;
+bgm.volume = BGM_VOLUME;
+
+function setAudioStatus(msg) {
+  audioStatus.textContent = msg;
+}
+
+async function unlockAudioOnce() {
+  if (audioUnlocked) return true;
+
+  try {
+    // unlock pop
+    const a = basePop.cloneNode();
+    a.volume = 0;
+    await a.play();
+    a.pause();
+
+    // unlock bgm
+    const b = bgm.cloneNode();
+    b.volume = 0;
+    await b.play();
+    b.pause();
+
+    audioUnlocked = true;
+    setAudioStatus("Audio: unlocked ✅");
+    return true;
+  } catch (e) {
+    console.error(e);
+    setAudioStatus("Audio: FAILED (check mp3 filenames + same folder as HTML)");
+    return false;
+  }
+}
+
+function playPopSound() {
+  if (!audioUnlocked) return;
+
+  const s = basePop.cloneNode();               // overlap allowed
+  s.volume = 0.55 + Math.random() * 0.25;
+  s.playbackRate = 0.9 + Math.random() * 0.25;
+  s.currentTime = 0;
+  s.play().catch(() => {});
+}
+
+function startBgm() {
+  if (!audioUnlocked) return;
+  bgm.currentTime = 0;
+  bgm.volume = BGM_VOLUME;
+  bgm.play().catch(() => {});
+}
+
+function stopBgm() {
+  // fade out for nicer effect
+  if (!audioUnlocked) return;
+
+  if (BGM_FADE_MS <= 0) {
+    bgm.pause();
+    return;
+  }
+
+  const startVol = bgm.volume;
+  const t0 = performance.now();
+
+  function step(t) {
+    const p = Math.min(1, (t - t0) / BGM_FADE_MS);
+    bgm.volume = startVol * (1 - p);
+    if (p < 1) requestAnimationFrame(step);
+    else {
+      bgm.pause();
+      bgm.volume = BGM_VOLUME;
+    }
+  }
+  requestAnimationFrame(step);
+}
+
+/* =========================
+   CANVAS SIZES
+========================= */
+function resizeCanvas() {
+  fireworksCanvas.width = window.innerWidth;
+  fireworksCanvas.height = window.innerHeight;
+  matrixCanvas.width = window.innerWidth;
+  matrixCanvas.height = window.innerHeight;
+}
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+
+/* =========================
+   TARGET TIME
+========================= */
+function setupTargetTime() {
+  if (TEST) {
+    targetTime = Date.now() + 10000;
+  } else {
+    const now = new Date();
+    const nextYear = new Date(now.getFullYear() + 1, 0, 1, 0, 0, 0);
+    targetTime = nextYear.getTime();
+  }
+}
+
+/* =========================
+   COUNTDOWN
+========================= */
+function updateCountdown() {
+  if (!started) return;
+
+  const now = Date.now();
+  const remaining = Math.max(0, targetTime - now);
+
+  if (remaining === 0 && !countdownComplete) {
+    countdownComplete = true;
+    countdownEl.classList.add('hidden');
+
+    // countdown ends: stop BGM + start celebration + enable fireworks
+    stopBgm();
+    startCelebration();
+    enableFireworks();   // ✅ only now we start fireworks
+
+    return;
+  }
+
+  const hours = Math.floor(remaining / (1000 * 60 * 60));
+  const minutes = Math.floor((remaining % (1000 * 60 * 60)) / (1000 * 60));
+  const seconds = Math.floor((remaining % (1000 * 60)) / 1000);
+
+  countdownEl.textContent =
+    String(hours).padStart(2, '0') + ':' +
+    String(minutes).padStart(2, '0') + ':' +
+    String(seconds).padStart(2, '0');
+
+  const msToNextSecond = 1000 - (Date.now() % 1000);
+  setTimeout(updateCountdown, msToNextSecond);
+}
+
+/* =========================
+   FIREWORKS
+   - OFF during countdown
+   - ON after countdown
+========================= */
+const particles = [];
+const rockets = [];
+let fireworksEnabled = false;
+let fireworkFrequency = 0.05; // frequency after new year
+
+function enableFireworks() {
+  fireworksEnabled = true;
+}
+
+class Rocket {
+  constructor(x, targetY) {
+    this.x = x;
+    this.y = fireworksCanvas.height;
+    this.targetY = targetY;
+    this.vx = (Math.random() - 0.5) * 2;
+    this.vy = -8 - Math.random() * 4;
+    this.hue = Math.random() * 360;
+    this.brightness = 60 + Math.random() * 20;
+    this.trail = [];
+  }
+
+  update() {
+    this.trail.push({ x: this.x, y: this.y });
+    if (this.trail.length > 10) this.trail.shift();
+
+    this.x += this.vx;
+    this.y += this.vy;
+    this.vy += 0.1;
+
+    if (this.y <= this.targetY) {
+      this.explode();
+      return false;
+    }
+    return true;
+  }
+
+  draw(ctx) {
+    ctx.strokeStyle = `hsl(${this.hue}, 100%, ${this.brightness}%)`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < this.trail.length; i++) {
+      const t = this.trail[i];
+      if (i === 0) ctx.moveTo(t.x, t.y);
+      else ctx.lineTo(t.x, t.y);
+    }
+    ctx.stroke();
+  }
+
+  explode() {
+    playPopSound();
+    const particleCount = 60 + Math.floor(Math.random() * 60);
+    for (let i = 0; i < particleCount; i++) {
+      const angle = (Math.PI * 2 * i) / particleCount;
+      const speed = 2 + Math.random() * 4;
+      particles.push(new Particle(
+        this.x, this.y,
+        Math.cos(angle) * speed,
+        Math.sin(angle) * speed,
+        this.hue + (Math.random() - 0.5) * 30
+      ));
+    }
+  }
+}
+
+class Particle {
+  constructor(x, y, vx, vy, hue) {
+    this.x = x;
+    this.y = y;
+    this.vx = vx;
+    this.vy = vy;
+    this.hue = hue;
+    this.brightness = 70;
+    this.alpha = 1;
+    this.decay = 0.015 + Math.random() * 0.015;
+  }
+
+  update() {
+    this.vx *= 0.98;
+    this.vy *= 0.98;
+    this.vy += 0.1;
+    this.x += this.vx;
+    this.y += this.vy;
+    this.alpha -= this.decay;
+    return this.alpha > 0;
+  }
+
+  draw(ctx) {
+    ctx.fillStyle = `hsla(${this.hue}, 100%, ${this.brightness}%, ${this.alpha})`;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function launchFirework(x = null) {
+  const launchX = x !== null ? x : Math.random() * fireworksCanvas.width;
+  const targetY = 100 + Math.random() * (fireworksCanvas.height * 0.3);
+  rockets.push(new Rocket(launchX, targetY));
+}
+
+// only allow clicking fireworks after new year
+document.addEventListener('click', (e) => {
+  if (!started || !fireworksEnabled) return;
+  launchFirework(e.clientX);
+});
+
+/* =========================
+   MATRIX TEXT (unchanged)
+========================= */
+const DOT_SIZE = 12;
+const DOT_SPACING = 22;
+const matrixCache = new Map();
+
+const font = new FontFace('NotoSansSC', 'url(https://fonts.gstatic.com/s/notosanssc/v36/k3kCo84MPvpLmixcA63oeALZTYKL2wv287Sb.woff2)');
+font.load().then(() => { document.fonts.add(font); }).catch(() => {});
+
+function getMatrixDots(text, fontSize = 180) {
+  const cacheKey = `${text}_${fontSize}`;
+  if (matrixCache.has(cacheKey)) return matrixCache.get(cacheKey);
+
+  const scale = 2;
+  const scaledFontSize = fontSize * scale;
+  const tempCanvas = document.createElement('canvas');
+  const tempCtx = tempCanvas.getContext('2d');
+
+  tempCtx.font = `bold ${scaledFontSize}px "NotoSansSC", Arial, sans-serif`;
+  const metrics = tempCtx.measureText(text);
+  const textWidth = Math.ceil(metrics.width);
+  const textHeight = Math.ceil(scaledFontSize * 1.3);
+
+  tempCanvas.width = textWidth + 20;
+  tempCanvas.height = textHeight + 20;
+
+  tempCtx.font = `bold ${scaledFontSize}px "NotoSansSC", Arial, sans-serif`;
+  tempCtx.fillStyle = 'white';
+  tempCtx.textBaseline = 'top';
+  tempCtx.fillText(text, 10, 10);
+
+  const imageData = tempCtx.getImageData(0, 0, tempCanvas.width, tempCanvas.height);
+  const dots = [];
+  const scaledSpacing = Math.max(8, Math.floor(DOT_SPACING * 0.7));
+
+  for (let y = 0; y < tempCanvas.height; y += scaledSpacing) {
+    for (let x = 0; x < tempCanvas.width; x += scaledSpacing) {
+      const i = (y * tempCanvas.width + x) * 4;
+      if (imageData.data[i + 3] > 100) dots.push({ x: x / scale, y: y / scale });
+    }
+  }
+
+  const result = { dots, width: textWidth / scale, height: textHeight / scale };
+  matrixCache.set(cacheKey, result);
+  return result;
+}
+
+function drawMatrixText(text, opacity, fontSize = 180) {
+  const { dots, width, height } = getMatrixDots(text, fontSize);
+  const centerX = (matrixCanvas.width - width) / 2;
+  const centerY = (matrixCanvas.height - height) / 2;
+
+  matrixCtx.fillStyle = `rgba(255, 255, 100, ${opacity})`;
+  for (const dot of dots) {
+    matrixCtx.beginPath();
+    matrixCtx.arc(centerX + dot.x, centerY + dot.y, DOT_SIZE / 2, 0, Math.PI * 2);
+    matrixCtx.fill();
+  }
+}
+
+/* =========================
+   CELEBRATION SEQUENCE
+========================= */
+const blessings = [
+  { text: 'HAPPY NEW YEAR', duration: 3000, fontSize: 120 },
+  { text: '新年快乐', duration: 2500, fontSize: 180 },
+  { text: '天天开心', duration: 2500, fontSize: 180 },
+  { text: '平安喜乐', duration: 2500, fontSize: 180 },
+  { text: '身体健康', duration: 2500, fontSize: 180 },
+  { text: '暴富成功', duration: 2500, fontSize: 180 }
+];
+
+let celebrationIndex = 0;
+let celebrationPhase = 'idle';
+let celebrationProgress = 0;
+let celebrationStartTime = 0;
+
+function startCelebration() {
+  celebrationIndex = 0;
+  celebrationPhase = 'fadeIn';
+  celebrationStartTime = Date.now();
+}
+
+function updateCelebration() {
+  if (celebrationPhase === 'idle') return;
+
+  const elapsed = Date.now() - celebrationStartTime;
+  const blessing = blessings[celebrationIndex];
+  const fadeTime = 500;
+
+  if (celebrationPhase === 'fadeIn') {
+    celebrationProgress = Math.min(1, elapsed / fadeTime);
+    if (celebrationProgress >= 1) {
+      celebrationPhase = 'display';
+      celebrationStartTime = Date.now();
+    }
+  } else if (celebrationPhase === 'display') {
+    celebrationProgress = 1;
+    if (elapsed >= blessing.duration) {
+      celebrationPhase = 'fadeOut';
+      celebrationStartTime = Date.now();
+    }
+  } else if (celebrationPhase === 'fadeOut') {
+    celebrationProgress = Math.max(0, 1 - elapsed / fadeTime);
+    if (celebrationProgress <= 0) {
+      celebrationIndex++;
+      if (celebrationIndex < blessings.length) {
+        celebrationPhase = 'fadeIn';
+        celebrationStartTime = Date.now();
+      } else {
+        celebrationPhase = 'idle';
+      }
+    }
+  }
+
+  if (celebrationProgress > 0) {
+    drawMatrixText(blessing.text, celebrationProgress, blessing.fontSize);
+  }
+}
+
+/* =========================
+   MAIN LOOP
+========================= */
+function animate() {
+  fireworksCtx.fillStyle = 'rgba(10, 10, 26, 0.1)';
+  fireworksCtx.fillRect(0, 0, fireworksCanvas.width, fireworksCanvas.height);
+  matrixCtx.clearRect(0, 0, matrixCanvas.width, matrixCanvas.height);
+
+  // ✅ Only launch fireworks AFTER New Year
+  if (started && fireworksEnabled && Math.random() < fireworkFrequency) {
+    launchFirework();
+  }
+
+  for (let i = rockets.length - 1; i >= 0; i--) {
+    if (!rockets[i].update()) rockets.splice(i, 1);
+    else rockets[i].draw(fireworksCtx);
+  }
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    if (!particles[i].update()) particles.splice(i, 1);
+    else particles[i].draw(fireworksCtx);
+  }
+
+  if (countdownComplete) updateCelebration();
+
+  requestAnimationFrame(animate);
+}
+animate();
+
+/* =========================
+   OVERLAY BUTTONS
+========================= */
+testBgmBtn.addEventListener("click", async (e) => {
+  e.stopPropagation();
+  const ok = await unlockAudioOnce();
+  if (ok) startBgm();
+});
+
+testPopBtn.addEventListener("click", async (e) => {
+  e.stopPropagation();
+  const ok = await unlockAudioOnce();
+  if (ok) playPopSound();
+});
+
+startBtn.addEventListener("click", async (e) => {
+  e.stopPropagation();
+  const ok = await unlockAudioOnce();
+  if (!ok) return;
+
+  overlay.remove();
+  started = true;
+
+  setupTargetTime();
+
+  // ✅ Countdown phase: BGM only, no fireworks
+  startBgm();
+  updateCountdown();
+});
+</script>
+
+</body>
+</html>
